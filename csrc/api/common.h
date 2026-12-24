@@ -106,13 +106,19 @@ inline int get_num_sms() {
     return Arch().num_sms;
 #endif
 #ifdef FLASH_MLA_IS_BUILD_ON_ASCEND
-    static int num_sms = []() {
-        int32_t device_id = 0;
-        aclrtGetDevice(&device_id);
-        int64_t num_ai_cores;
-        aclrtGetDeviceInfo(device_id, ACL_DEV_ATTR_AICORE_CORE_NUM, &num_ai_cores);
-        return num_ai_cores;
-    }();
+    // A process may move between devices. Cache only the current thread's last device.
+    int32_t device_id = -1;
+    STD_TORCH_CHECK(aclrtGetDevice(&device_id) == ACL_SUCCESS, "FlashMLA: cannot query the current NPU");
+    static thread_local int32_t previous_device = -1;
+    static thread_local int num_sms = 0;
+    if (previous_device != device_id || !num_sms) {
+        int64_t cores = 0;
+        STD_TORCH_CHECK(aclrtGetDeviceInfo(device_id, ACL_DEV_ATTR_AICORE_CORE_NUM, &cores) == ACL_SUCCESS,
+                        "FlashMLA: cannot query NPU AI cores");
+        STD_TORCH_CHECK(cores == 28 || cores == 32, "FlashMLA: expected 28 or 32 AI cores, got ", cores);
+        previous_device = device_id;
+        num_sms = static_cast<int>(cores);
+    }
     return num_sms;
 #endif
 }
